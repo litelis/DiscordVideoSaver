@@ -1,0 +1,219 @@
+import discord
+from discord import app_commands
+from discord.ext import commands
+import os
+import json
+import asyncio
+import logging
+from typing import Optional
+
+# Updated Imports
+from src.data.database import init_db, get_video_by_id, search_videos
+from src.network.tunnel import TunnelManager
+from src.network.server import WebServer
+from src.ai.processor import AIProcessor
+from src.services.downloader import VideoDownloader
+from src.services.queue_manager import ProcessingQueue
+
+# Setup Logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("DiscordBot")
+
+def start_bot():
+    # Load Config (assuming running from root)
+    if not os.path.exists("config.json"):
+        print("config.json not found! Please run install.py first.")
+        return
+
+    with open("config.json", "r") as f:
+        config = json.load(f)
+
+    DISCORD_TOKEN = config["DISCORD_TOKEN"]
+    AUTHORIZED_USER_IDS = config["AUTHORIZED_USER_IDS"]
+    PORT = config.get("PORT", 8080)
+    SERVE_HOST = config.get("SERVE_HOST", "serveo.net")
+    MODEL_PATH = config.get("MODEL_PATH", None)
+
+    if DISCORD_TOKEN == "YOUR_TOKEN_HERE" or not DISCORD_TOKEN:
+        print("Please configure your DISCORD_TOKEN in config.json")
+        return
+
+    # Bot Setup
+    intents = discord.Intents.default()
+    intents.message_content = True
+    bot = commands.Bot(command_prefix="!", intents=intents)
+
+    # Context Containers (using a simple class or globals, sticking to globals for simplicity in this scope)
+    # But since we are inside a function, we need to pass these or attach to bot.
+    # Attaching to bot is cleaner.
+    bot.tunnel_manager = None
+    bot.web_server = None
+    bot.processing_queue = None
+
+    @bot.event
+    async def on_ready():
+        logger.info(f"Logged in as {bot.user} (ID: {bot.user.id})")
+        
+        await init_db()
+        
+        # Define callback for queue notifications
+        async def notify_completion(channel_id: int, info: dict):
+            try:
+                channel = bot.get_channel(channel_id)
+                if not channel:
+                    channel = await bot.fetch_channel(channel_id)
+                
+                if channel:
+                    embed = discord.Embed(
+                        title="✅ Video Processed Successfully",
+                        color=discord.Color.green()
+                    )
+                    embed.add_field(name="ID", value=str(info['id']), inline=True)
+                    embed.add_field(name="Title", value=info['title'], inline=True)
+                    embed.add_field(name="Summary", value=info['summary'][:1024], inline=False)
+                    embed.set_footer(text="Use /video to search or /videoid to download")
+                    
+                    await channel.send(content=f"<#{channel_id}> Processing Complete!", embed=embed)
+            except Exception as e:
+                logger.error(f"Failed to send notification: {e}")
+
+        downloader = VideoDownloader("downloads")
+        ai_processor = AIProcessor(model_path=MODEL_PATH)
+        bot.processing_queue = ProcessingQueue(downloader, ai_processor, notification_callback=notify_completion)
+        
+        bot.web_server = WebServer(port=PORT, download_dir="downloads")
+        await bot.web_server.start()
+        
+        bot.tunnel_manager = TunnelManager(port=PORT)
+        await bot.tunnel_manager.start()
+        
+        try:
+            synced = await bot.tree.sync()
+            logger.info(f"Synced {len(synced)} command(s)")
+        except Exception as e:
+            logger.error(f"Failed to sync commands: {e}")
+
+    @bot.event
+    async def on_message(message: discord.Message):
+        if message.author == bot.user:
+            return
+
+        if "instagram.com" in message.content and message.author.id in AUTHORIZED_USER_IDS:
+            urls = [word for word in message.content.split() if "instagram.com" in word]
+            for url in urls:
+                logger.info(f"Found Instagram link from authorized user: {url}")
+                
+                # Send Received Message
+                await message.reply(f"📥 **Video Received!**\nAdded to queue. I'll notify you when it's ready.")
+                
+                await bot.processing_queue.add_to_queue(url, message.author.id, message.channel.id)
+
+        await bot.process_commands(message)
+
+    @bot.tree.command(name="video", description="Search processed videos by keywords or content")
+    @app_commands.describe(query="What are you looking for?")
+    async def search_video(interaction: discord.Interaction, query: str):
+        await interaction.response.defer()
+        
+        results = await search_videos(query)
+        
+        if not results:
+            await interaction.followup.send(f"No videos found matching: '{query}'")
+            return
+
+        embed = discord.Embed(title=f"Search Results for: '{query}'", color=discord.Color.blue())
+        
+        for vid in results[:5]: 
+            filename = os.path.basename(vid.local_path)
+            if bot.tunnel_manager and bot.tunnel_manager.public_url:
+                public_link = f"{bot.tunnel_manager.public_url}/files/{vid.id}/{filename}"
+            else:
+                public_link = "Tunnel not ready"
+
+            # Truncate summary to average length to avoid limits
+            summary_preview = (vid.summary[:200] + '...') if len(vid.summary) > 200 else vid.summary
+            
+            embed.add_field(
+                name=f"{vid.title} (ID: {vid.id})",
+                value=f"{summary_preview}\n[Watch Video]({public_link})",
+                inline=False
+            )
+            
+        embed.set_footer(text="Use /videoid <id> to see full details.")
+        await interaction.followup.send(embed=embed)
+
+    @bot.tree.command(name="videoid", description="Get a video by its ID")
+    @app_commands.describe(id="The ID of the video")
+    async def get_video_id(interaction: discord.Interaction, id: int):
+        await interaction.response.defer()
+        
+        vid = await get_video_by_id(id)
+        if not vid:
+            await interaction.followup.send(f"Video with ID {id} not found.")
+            return
+            
+        filename = os.path.basename(vid.local_path)
+        if bot.tunnel_manager and bot.tunnel_manager.public_url:
+            public_link = f"{bot.tunnel_manager.public_url}/files/{vid.id}/{filename}"
+            download_link = f"[Download Video]({public_link})"
+        else:
+            public_link = "Tunnel not ready"
+            download_link = "Tunnel not ready"
+            
+        embed = discord.Embed(title=f"Video ID: {vid.id}", description=vid.summary)
+        embed.add_field(name="Title", value=vid.title, inline=False)
+        embed.add_field(name="Original URL", value=vid.original_url, inline=False)
+        embed.add_field(name="Direct Link", value=public_link, inline=False)
+        
+        await interaction.followup.send(content=download_link, embed=embed)
+
+    @bot.tree.command(name="videosend", description="Send the video file directly to Discord")
+    @app_commands.describe(id="The ID of the video to send")
+    async def send_video_file(interaction: discord.Interaction, id: int):
+        await interaction.response.defer()
+        
+        vid = await get_video_by_id(id)
+        if not vid:
+            await interaction.followup.send(f"Video with ID {id} not found.")
+            return
+            
+        if not os.path.exists(vid.local_path):
+            await interaction.followup.send(f"File not found on server: {vid.local_path}")
+            return
+            
+        # Check file size (Discord limit approx 8MB for non-nitro, higher for nitro)
+        # We try to send it, and catch exception if it fails
+        try:
+             await interaction.followup.send(content=f"🎥 **Video ID: {id}**", file=discord.File(vid.local_path))
+        except discord.HTTPException as e:
+            if e.status == 413:
+                 await interaction.followup.send(f"❌ Video file is too large for Discord to upload directly. Please use `/videoid {id}` to get the download link.")
+            else:
+                 await interaction.followup.send(f"❌ Failed to send video: {e}")
+
+    @bot.tree.command(name="remake", description="Re-process videos by Ids (Authorized users only)")
+    @app_commands.describe(ids="Comma-separated list of Video IDs")
+    async def remake_videos(interaction: discord.Interaction, ids: str):
+        if interaction.user.id not in AUTHORIZED_USER_IDS:
+             await interaction.response.send_message("❌ You are not authorized to use this command.", ephemeral=True)
+             return
+
+        await interaction.response.defer()
+        
+        id_list = [int(x.strip()) for x in ids.split(',') if x.strip().isdigit()]
+        
+        if not id_list:
+            await interaction.followup.send("⚠️ No valid IDs provided.")
+            return
+
+        await interaction.followup.send(f"🔄 Starting remake for IDs: {id_list}")
+        
+        for vid_id in id_list:
+             # Process sequentially to avoid AI model conflicts
+             try:
+                 await bot.processing_queue.reprocess_video(vid_id, interaction.channel_id)
+             except Exception as e:
+                 logger.error(f"Error in remake loop for {vid_id}: {e}")
+                 await interaction.followup.send(f"⚠️ Error re-processing video {vid_id}.")
+
+    bot.run(DISCORD_TOKEN)
