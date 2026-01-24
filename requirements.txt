@@ -3,4 +3,4 @@ yt-dlp
 openai-whisper
 aiohttp
 aiosqlite
-huggingface_hub
+ollama

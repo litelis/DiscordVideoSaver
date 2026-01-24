@@ -1,32 +1,27 @@
-import whisper
-from llama_cpp import Llama
+﻿import whisper
+import ollama
 import os
 import json
-from huggingface_hub import hf_hub_download
 import datetime
 
 class AIProcessor:
-    def __init__(self, model_path: str = None):
+    def __init__(self, ollama_model: str = "llama3.2", ollama_base_url: str = "http://localhost:11434"):
         print("Loading Whisper model...")
         self.whisper_model = whisper.load_model("base")
         
-        print("Loading TinyLlama model...")
-        if model_path and os.path.exists(model_path):
-            self.llm_path = model_path
-        else:
-            print("Model path not found, downloading TinyLlama-1.1B-Chat-v1.0.Q4_K_M.gguf...")
-            # Extract directory from model_path if available to use as local_dir
-            local_dir = os.path.dirname(model_path) if model_path else "models"
-            
-            self.llm_path = hf_hub_download(
-                repo_id="TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF",
-                filename="tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf",
-                local_dir=local_dir,
-                local_dir_use_symlinks=False,
-                cache_dir=os.path.join(local_dir, ".cache")
-            )
+        print(f"Configuring Ollama with model: {ollama_model}...")
+        self.ollama_model = ollama_model
+        self.ollama_base_url = ollama_base_url
         
-        self.llm = Llama(model_path=self.llm_path, n_ctx=2048, verbose=False)
+        # Verify Ollama is running
+        try:
+            ollama.list()
+            print(f"✓ Ollama connection verified")
+        except Exception as e:
+            print(f"⚠ Warning: Could not connect to Ollama at {ollama_base_url}")
+            print(f"  Make sure Ollama is installed and running: {e}")
+            print(f"  Download from: https://ollama.ai")
+            print(f"  Run: ollama pull {ollama_model}")
 
     def transcribe(self, audio_path: str) -> dict:
         # Create logs folder if it doesn't exist
@@ -55,16 +50,15 @@ class AIProcessor:
         return {"text": result["text"], "language": result["language"]}
 
     def generate_metadata(self, transcript: str, language: str = "en") -> dict:
-        print(f"Generating metadata with TinyLlama (Input Language: {language})...")
+        print(f"Generating metadata with Ollama {self.ollama_model} (Input Language: {language})...")
         
-        # Truncate transcript to avoid context limit (approx chars)
-        # TinyLlama has 2048 context. Reserve ~512 for output + prompt. 
-        # Leave ~1500 tokens for input. 1 token ~= 4 chars => 6000 chars.
-        # Conservatively using 4000 chars.
+        # Truncate transcript to avoid context limit
+        # Ollama llama3.2 has 128k context but we keep it conservative for speed
+        # Using ~4000 chars for reasonable response time
         safe_transcript = transcript[:4000]
         
-        # Very strict/direct prompt to avoid roleplay hallucinations
-        prompt = f"""<|system|>
+        # Strict prompt to generate metadata based on transcript
+        prompt = f"""<system>
 Eres un asistente de procesamiento de video. Tu ÚNICA tarea es analizar la transcripción proporcionada y generar metadatos EXACTOS basados SOLO en el contenido de la transcripción.
 
 INSTRUCCIONES ESTRICTAS:
@@ -79,27 +73,37 @@ FORMATO DE RESPUESTA EXACTO (copia este formato exactamente):
 TITULO: [título corto basado en transcripción]
 RESUMEN: [resumen de exactamente 2 frases]
 KEYWORDS: [3 palabras clave separadas por comas]
-</s>
-<|user|>
+</system>
+<user>
 Transcripción del video:
 "{safe_transcript}"
 
 Genera los metadatos siguiendo el formato exacto arriba.
-</s>
-<|assistant|>"""
+</user>
+<assistant>"""
 
-        output = self.llm(
-            prompt, 
-            max_tokens=256, # Reduced max tokens to prevent rambling
-            stop=["</s>"], 
-            echo=False,
-            temperature=0.1, # Critical: Low temp to stop hallucinations
-            top_p=0.9,
-            repeat_penalty=1.1 # Penalize repetition
-        )
-        
-        text = output['choices'][0]['text']
-        print(f"LLM Output: {text}") # Debug print
+        try:
+            # call Ollama API
+            response = ollama.generate(
+                model=self.ollama_model,
+                prompt=prompt,
+                options={
+                    'temperature': 0.1,
+                    'num_predict': 256,
+                    'stop': ['</assistant>']
+                }
+            )
+            
+            text = response['response']
+            print(f"Ollama Output: {text}")
+
+        except Exception as e:
+            print(f"Error calling Ollama: {e}")
+            return {
+                "title": "Error de Procesamiento",
+                "summary": f"No se pudo generar metadata: {e}",
+                "keywords": "error"
+            }
         
         metadata = {
             "title": "Título Desconocido",
@@ -117,7 +121,7 @@ Genera los metadatos siguiendo el formato exacto arriba.
             
             low_line = line.lower()
             
-            # Check for section headers (More strict to avoid false positives)
+            #Check for section headers (More strict to avoid false positives)
             if line.upper().startswith("TITULO:") or line.upper().startswith("TÍTULO:") or line.startswith("Title:"):
                  current_section = "title"
                  content = line.split(":", 1)[1].strip()
@@ -140,7 +144,7 @@ Genera los metadatos siguiendo el formato exacto arriba.
             if current_section == "title":
                 metadata["title"] += " " + line
             elif current_section == "summary":
-                metadata["summary"] += " " + line
+                metadata["summary"] +=  " " + line
             elif current_section == "keywords":
                 metadata["keywords"] += ", " + line
 
@@ -152,12 +156,12 @@ Genera los metadatos siguiendo el formato exacto arriba.
         # Heuristic Fallback: If no summary was found, treat the whole text as summary if it's not too short
         # This handles cases where the model forgets the "RESUMEN:" tag
         if not metadata["summary"] and len(text.strip()) > 10:
-             # Use the raw text, but try to exclude typical hallucinated tag-like starts if possible, 
+             # Use the raw text, but try to exclude typical hallucinated tag-like starts if  possible, 
              # or just take it as is if it looks like natural text.
              cleaned_text = text.replace("TITULO:", "").replace("RESUMEN:", "").replace("KEYWORDS:", "").strip()
              metadata["summary"] = cleaned_text
 
-        # 3. Filter placeholder titles
+        # Filter placeholder titles
         bad_titles = ["el título del video", "tu título aquí", "unknown title", "título desconocido"]
         if metadata["title"].lower() in bad_titles:
              metadata["title"] = "Video Procesado"

@@ -32,7 +32,8 @@ def start_bot():
     AUTHORIZED_USER_IDS = config["AUTHORIZED_USER_IDS"]
     PORT = config.get("PORT", 8080)
     SERVE_HOST = config.get("SERVE_HOST", "serveo.net")
-    MODEL_PATH = config.get("MODEL_PATH", None)
+    OLLAMA_MODEL = config.get("OLLAMA_MODEL", "llama3.2")
+    OLLAMA_BASE_URL = config.get("OLLAMA_BASE_URL", "http://localhost:11434")
 
     if DISCORD_TOKEN == "YOUR_TOKEN_HERE" or not DISCORD_TOKEN:
         print("Please configure your DISCORD_TOKEN in config.json")
@@ -78,7 +79,7 @@ def start_bot():
                 logger.error(f"Failed to send notification: {e}")
 
         downloader = VideoDownloader("downloads")
-        ai_processor = AIProcessor(model_path=MODEL_PATH)
+        ai_processor = AIProcessor(ollama_model=OLLAMA_MODEL, ollama_base_url=OLLAMA_BASE_URL)
         bot.processing_queue = ProcessingQueue(downloader, ai_processor, notification_callback=notify_completion)
         
         bot.web_server = WebServer(port=PORT, download_dir="downloads")

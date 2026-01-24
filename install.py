@@ -8,8 +8,6 @@ import json
 VENV_DIR = ".venv"
 REQUIREMENTS_FILE = "requirements.txt"
 CONFIG_FILE = "config.json"
-MODEL_REPO = "TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF"
-MODEL_FILENAME = "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf"
 
 def print_step(step):
     print(f"\n{'='*50}\n{step}\n{'='*50}")
@@ -37,18 +35,6 @@ def install_dependencies():
     subprocess.check_call([python_executable, "-m", "pip", "install", "--upgrade", "pip"])
     subprocess.check_call([pip_executable, "install", "-r", REQUIREMENTS_FILE])
     
-    # Install llama-cpp-python with prebuilt wheels to avoid "Microsoft Visual C++ 14.0 is required" error
-    print("Installing llama-cpp-python (prebuilt wheel)...")
-    try:
-        subprocess.check_call([
-            pip_executable, "install", "llama-cpp-python",
-            "--extra-index-url", "https://abetlen.github.io/llama-cpp-python/whl/cpu",
-            "--prefer-binary"
-        ])
-    except subprocess.CalledProcessError:
-        print("\n\nWarning: Failed to install llama-cpp-python from prebuilt wheel.")
-        print("Please manually install Visual Studio Build Tools C++ workload or check your python version.")
-        raise
     print("Dependencies installed.")
 
 def setup_config():
@@ -59,7 +45,8 @@ def setup_config():
         "AUTHORIZED_USER_IDS": [],
         "PORT": 8080,
         "SERVE_HOST": "serveo.net",
-        "MODEL_PATH": f"./models/{MODEL_FILENAME}"
+        "OLLAMA_MODEL": "llama3.2",
+        "OLLAMA_BASE_URL": "http://localhost:11434"
     }
 
     if os.path.exists(CONFIG_FILE):
@@ -91,34 +78,6 @@ def setup_config():
     
     print(f"Configuration saved to {CONFIG_FILE}")
 
-def download_model():
-    print_step("Checking AI Model")
-    script_content = f"""
-import os
-from huggingface_hub import hf_hub_download
-
-model_dir = "models"
-if not os.path.exists(model_dir):
-    os.makedirs(model_dir)
-
-print("Downloading/Verifying {MODEL_FILENAME}...")
-hf_hub_download(
-    repo_id="{MODEL_REPO}",
-    filename="{MODEL_FILENAME}",
-    local_dir=model_dir,
-    local_dir_use_symlinks=False
-)
-print("Model ready.")
-"""
-    temp_script = "download_model_temp.py"
-    with open(temp_script, "w") as f:
-        f.write(script_content)
-    
-    try:
-        subprocess.check_call([get_venv_python(), temp_script])
-    finally:
-        if os.path.exists(temp_script):
-            os.remove(temp_script)
 
 def main():
     print("Starting Installation...")
@@ -126,11 +85,15 @@ def main():
         create_venv()
         install_dependencies()
         setup_config()
-        try:
-            download_model()
-        except Exception as e:
-            print(f"\nWarning: Model download failed: {e}")
-            print(f"Please manually download the model to ./models/{MODEL_FILENAME}")
+        
+        print_step("✓ Installation Complete!")
+        print("\n" + "="*50)
+        print("IMPORTANT: Before starting the bot, make sure Ollama is installed and running!")
+        print("="*50)
+        print("\n1. Install Ollama from: https://ollama.ai")
+        print("2. Pull the llama3.2 model: ollama pull llama3.2")
+        print("3. Verify Ollama is running: ollama list")
+        print("\n" + "="*50)
         
         print_step("Installation Complete!")
         print(f"To start the bot, run:\n{get_venv_python()} main.py")
