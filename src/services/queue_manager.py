@@ -128,8 +128,8 @@ class ProcessingQueue:
              print(f"File not found: {vid.local_path}. Attempting re-download from {vid.original_url}...")
              if vid.original_url:
                  try:
-                    # Attempt to re-download
-                    new_path = await self.downloader.download_video(vid.original_url, video_id)
+                    # Attempt to re-download, create folder if needed
+                    new_path = await self.downloader.download_video(vid.original_url, video_id, create_folder=True)
                     # Update the video object's local path just in case it changed (though download_video uses ID)
                     # We don't update DB here yet, we will update it at the end along with metadata
                     vid.local_path = new_path
@@ -144,6 +144,8 @@ class ProcessingQueue:
                     return
              else:
                  print(f"No URL available to re-download video {video_id}.")
+                 if self.notification_callback:
+                     await self.notification_callback(channel_id, {"id": video_id, "title": "Error", "summary": "❌ No URL available to re-download video"})
                  # Log error
                  error_time = datetime.datetime.now()
                  with open(log_path, "a", encoding="utf-8") as log_file:

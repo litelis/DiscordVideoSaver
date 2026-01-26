@@ -8,10 +8,13 @@ class VideoDownloader:
         if not os.path.exists(download_base_path):
             os.makedirs(download_base_path)
 
-    async def download_video(self, url: str, video_id: int) -> str:
+    async def download_video(self, url: str, video_id: int, create_folder: bool = True) -> str:
         video_folder = os.path.join(self.download_base_path, str(video_id))
         if not os.path.exists(video_folder):
-            os.makedirs(video_folder)
+            if create_folder:
+                os.makedirs(video_folder)
+            else:
+                raise FileNotFoundError(f"Video folder {video_folder} does not exist and create_folder is False")
 
         output_template = os.path.join(video_folder, 'video.%(ext)s')
 

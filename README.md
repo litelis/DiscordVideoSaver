@@ -12,7 +12,7 @@
 - 🌍 **Acceso Público**: Comando `/videoid` genera enlace directo para ver o descargar videos
 - 📤 **Envío Directo**: Comando `/videosend` para enviar el archivo directamente a Discord
 - 🔄 **Cola de Procesamiento**: Gestiona múltiples solicitudes secuencialmente
-- 🔄 **Reprocesamiento**: Comando `/remake` para reprocesar videos existentes (usuarios autorizados)
+- 🔄 **Reprocesamiento**: Comando `/remake` para reprocesar videos existentes (usuarios autorizados). Si el video falta en la carpeta, lo re-descarga automáticamente en la misma carpeta sin crear una nueva.
 
 ## 📋 Requisitos Previos
 

@@ -124,18 +124,22 @@ def start_bot():
 
         embed = discord.Embed(title=f"Search Results for: '{query}'", color=discord.Color.blue())
         
-        for vid in results[:5]: 
+        for vid in results[:5]:
             filename = os.path.basename(vid.local_path)
             if bot.tunnel_manager and bot.tunnel_manager.public_url:
                 public_link = f"{bot.tunnel_manager.public_url}/files/{vid.id}/{filename}"
             else:
                 public_link = "Tunnel not ready"
 
+            # Truncate title to avoid exceeding Discord's 256 char limit for field names
+            title_truncated = (vid.title[:200] + '...') if len(vid.title) > 200 else vid.title
+            field_name = f"{title_truncated} (ID: {vid.id})"
+
             # Truncate summary to average length to avoid limits
             summary_preview = (vid.summary[:200] + '...') if len(vid.summary) > 200 else vid.summary
-            
+
             embed.add_field(
-                name=f"{vid.title} (ID: {vid.id})",
+                name=field_name,
                 value=f"{summary_preview}\n[Watch Video]({public_link})",
                 inline=False
             )
@@ -155,7 +159,7 @@ def start_bot():
             
         filename = os.path.basename(vid.local_path)
         if bot.tunnel_manager and bot.tunnel_manager.public_url:
-            public_link = f"{bot.tunnel_manager.public_url}/files/{vid.id}/{filename}"
+            public_link = f"{bot.tunnel_manager.public_url}/files/{filename}"
             download_link = f"[Download Video]({public_link})"
         else:
             public_link = "Tunnel not ready"
