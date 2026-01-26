@@ -176,7 +176,6 @@ def start_bot():
             await interaction.followup.send(f"No videos found matching: '{query}'")
             return
 
-<<<<<<< HEAD
         embed = discord.Embed(title=f"Search Results for: '{query}'", color=discord.Color.blue())
         
         for vid in results[:5]:
@@ -201,7 +200,7 @@ def start_bot():
             
         embed.set_footer(text="Use /videoid <id> to see full details.")
         await interaction.followup.send(embed=embed)
-=======
+        
         if len(results) <= 5:
             embed = discord.Embed(title=f"Search Results for: '{query}'", color=discord.Color.blue())
 
@@ -231,7 +230,6 @@ def start_bot():
             view = VideoSearchView(results, query, bot)
             embed = view.get_embed()
             await interaction.followup.send(embed=embed, view=view)
->>>>>>> rama-temporal
 
     @bot.tree.command(name="videoid", description="Get a video by its ID")
     @app_commands.describe(id="The ID of the video")
