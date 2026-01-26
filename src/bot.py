@@ -94,6 +94,60 @@ def start_bot():
         except Exception as e:
             logger.error(f"Failed to sync commands: {e}")
 
+    class VideoSearchView(discord.ui.View):
+        def __init__(self, results, query, bot, per_page=5):
+            super().__init__(timeout=300)  # 5 minutes timeout
+            self.results = results
+            self.query = query
+            self.bot = bot
+            self.per_page = per_page
+            self.current_page = 0
+            self.total_pages = (len(results) + per_page - 1) // per_page
+            self.update_buttons()
+
+        def update_buttons(self):
+            # Get the buttons (they are added by the decorators)
+            for child in self.children:
+                if child.label == "Previous":
+                    child.disabled = self.current_page == 0
+                elif child.label == "Next":
+                    child.disabled = self.current_page >= self.total_pages - 1
+
+        def get_embed(self):
+            embed = discord.Embed(title=f"Search Results for: '{self.query}' (Page {self.current_page + 1}/{self.total_pages})", color=discord.Color.blue())
+            start = self.current_page * self.per_page
+            end = start + self.per_page
+            for vid in self.results[start:end]:
+                filename = os.path.basename(vid.local_path)
+                if self.bot.tunnel_manager and self.bot.tunnel_manager.public_url:
+                    public_link = f"{self.bot.tunnel_manager.public_url}/files/{vid.id}/{filename}"
+                else:
+                    public_link = "Tunnel not ready"
+                title_truncated = (vid.title[:200] + '...') if len(vid.title) > 200 else vid.title
+                field_name = f"{title_truncated} (ID: {vid.id})"
+                summary_preview = (vid.summary[:200] + '...') if len(vid.summary) > 200 else vid.summary
+                embed.add_field(
+                    name=field_name,
+                    value=f"{summary_preview}\n[Watch Video]({public_link})",
+                    inline=False
+                )
+            embed.set_footer(text="Use /videoid <id> to see full details.")
+            return embed
+
+        @discord.ui.button(label="Previous", style=discord.ButtonStyle.primary)
+        async def previous_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+            self.current_page -= 1
+            self.update_buttons()
+            embed = self.get_embed()
+            await interaction.response.edit_message(embed=embed, view=self)
+
+        @discord.ui.button(label="Next", style=discord.ButtonStyle.primary)
+        async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+            self.current_page += 1
+            self.update_buttons()
+            embed = self.get_embed()
+            await interaction.response.edit_message(embed=embed, view=self)
+
     @bot.event
     async def on_message(message: discord.Message):
         if message.author == bot.user:
@@ -115,13 +169,14 @@ def start_bot():
     @app_commands.describe(query="What are you looking for?")
     async def search_video(interaction: discord.Interaction, query: str):
         await interaction.response.defer()
-        
+
         results = await search_videos(query)
-        
+
         if not results:
             await interaction.followup.send(f"No videos found matching: '{query}'")
             return
 
+<<<<<<< HEAD
         embed = discord.Embed(title=f"Search Results for: '{query}'", color=discord.Color.blue())
         
         for vid in results[:5]:
@@ -146,6 +201,37 @@ def start_bot():
             
         embed.set_footer(text="Use /videoid <id> to see full details.")
         await interaction.followup.send(embed=embed)
+=======
+        if len(results) <= 5:
+            embed = discord.Embed(title=f"Search Results for: '{query}'", color=discord.Color.blue())
+
+            for vid in results:
+                filename = os.path.basename(vid.local_path)
+                if bot.tunnel_manager and bot.tunnel_manager.public_url:
+                    public_link = f"{bot.tunnel_manager.public_url}/files/{vid.id}/{filename}"
+                else:
+                    public_link = "Tunnel not ready"
+
+                # Truncate title to avoid exceeding Discord's 256 char limit for field names
+                title_truncated = (vid.title[:200] + '...') if len(vid.title) > 200 else vid.title
+                field_name = f"{title_truncated} (ID: {vid.id})"
+
+                # Truncate summary to average length to avoid limits
+                summary_preview = (vid.summary[:200] + '...') if len(vid.summary) > 200 else vid.summary
+
+                embed.add_field(
+                    name=field_name,
+                    value=f"{summary_preview}\n[Watch Video]({public_link})",
+                    inline=False
+                )
+
+            embed.set_footer(text="Use /videoid <id> to see full details.")
+            await interaction.followup.send(embed=embed)
+        else:
+            view = VideoSearchView(results, query, bot)
+            embed = view.get_embed()
+            await interaction.followup.send(embed=embed, view=view)
+>>>>>>> rama-temporal
 
     @bot.tree.command(name="videoid", description="Get a video by its ID")
     @app_commands.describe(id="The ID of the video")
